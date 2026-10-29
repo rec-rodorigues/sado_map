@@ -450,6 +450,143 @@
             padding: 0;
         }
 
+        /* 位置検索 */
+        .search-control {
+            width: min(340px, calc(100vw - 110px));
+            font-family: var(--sans);
+        }
+
+        .search-form {
+            display: flex;
+            align-items: center;
+            background: var(--card);
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius);
+            overflow: hidden;
+        }
+
+        .search-form:focus-within {
+            border-color: var(--sumi);
+            box-shadow: 0 0 0 3px rgba(43, 38, 34, 0.12);
+        }
+
+        .search-icon {
+            padding: 0 4px 0 10px;
+            color: var(--sub);
+            font-size: 16px;
+        }
+
+        .search-input {
+            flex: 1;
+            min-width: 0;
+            border: none;
+            outline: none;
+            background: transparent;
+            padding: 9px 6px;
+            font-size: 14px;
+        }
+
+        .search-input::-webkit-search-cancel-button {
+            cursor: pointer;
+        }
+
+        .search-button {
+            border: none;
+            border-left: 1px solid var(--line);
+            background: var(--sumi);
+            color: var(--card);
+            padding: 9px 14px;
+            font-size: 13px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .search-button:hover {
+            background: #45403B;
+        }
+
+        .search-button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .search-results {
+            margin-top: 4px;
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: 0 6px 20px rgba(43, 38, 34, 0.18);
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        .search-results[hidden] {
+            display: none;
+        }
+
+        .search-result {
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: none;
+            border-bottom: 1px solid var(--line);
+            background: none;
+            padding: 9px 12px;
+            cursor: pointer;
+            font-family: inherit;
+            color: var(--sumi);
+        }
+
+        .search-result:hover,
+        .search-result:focus-visible {
+            background: var(--washi);
+            outline: none;
+        }
+
+        .search-result-label {
+            display: block;
+            font-size: 14px;
+            font-weight: 500;
+        }
+
+        .search-result-meta {
+            display: block;
+            font-size: 11px;
+            color: var(--sub);
+            margin-top: 1px;
+        }
+
+        .search-message {
+            padding: 10px 12px;
+            font-size: 13px;
+            color: var(--sub);
+        }
+
+        .search-credit {
+            padding: 5px 12px;
+            font-size: 10px;
+            color: var(--sub);
+            text-align: right;
+        }
+
+        .search-popup {
+            padding: 12px 14px;
+            min-width: 180px;
+            max-width: 240px;
+        }
+
+        .search-popup-title {
+            font-family: var(--serif);
+            font-weight: 700;
+            font-size: 15px;
+            margin-bottom: 2px;
+            padding-right: 18px;
+        }
+
+        .search-popup .btn {
+            margin-top: 10px;
+        }
+
         /* マーカー（しずく型のピン） */
         .pin-marker {
             background: none;
@@ -1167,7 +1304,8 @@
         // =========================================
         // Leaflet地図
         // =========================================
-        const map = L.map("map").setView([38.0, 138.4], 10);
+        // ズームボタンは、位置検索の欄の下に並べるため後から追加する
+        const map = L.map("map", { zoomControl: false }).setView([38.0, 138.4], 10);
 
         // 地図の色味は CSS（.leaflet-tile-pane の filter）で和紙になじませている
         L.tileLayer(
@@ -1286,6 +1424,378 @@
         });
 
         map.addControl(new FullscreenControl());
+
+        // =========================================
+        // 位置検索（地名・施設名・住所）
+        //   住所 → 国土地理院の住所検索
+        //   地名・施設名 → OpenStreetMap の Nominatim
+        //   どちらも無料・APIキー不要。Nominatim は「1秒に1回まで」のルールがあるため、
+        //   入力のたびではなく、検索ボタン（Enter）を押したときだけ問い合わせる
+        // =========================================
+        const SADO_BOUNDS = L.latLngBounds([37.74, 138.17], [38.35, 138.6]);
+        const NOMINATIM_INTERVAL_MS = 1100;
+        let lastNominatimAt = 0;
+        let searchResultMarker = null;
+
+        function isInSado(lat, lng) {
+            return SADO_BOUNDS.contains([lat, lng]);
+        }
+
+        // Nominatim の住所の部品から、日本式の住所（「新潟県佐渡市相川〇〇町」）を組み立てる
+        // 道路名（road）は住所として読みにくいので使わない
+        function nominatimAddress(item) {
+            const a = item.address || {};
+
+            const parts = [
+                a.province || a.state,
+                a.county,
+                a.city || a.town || a.village,
+                a.suburb,
+                a.quarter,
+                a.neighbourhood,
+                a.house_number
+            ].filter(function(part, index, list) {
+                return part && list.indexOf(part) === index;
+            });
+
+            return parts.join("");
+        }
+
+        async function searchGsi(query) {
+            const response = await fetch(
+                "https://msearch.gsi.go.jp/address-search/AddressSearch?q=" +
+                encodeURIComponent(query)
+            );
+
+            if (!response.ok) {
+                throw new Error("国土地理院の検索に失敗しました（" + response.status + "）");
+            }
+
+            const data = await response.json();
+
+            return (data || []).slice(0, 8).map(function(item) {
+                const lng = item.geometry.coordinates[0];
+                const lat = item.geometry.coordinates[1];
+                const title = item.properties.title || "";
+
+                // 国土地理院は地区（「新潟県佐渡市岩首」）までしか返さないので、
+                // 番地まで入力されていれば、入力どおりの住所を追加フォームに使う
+                const withoutPrefecture = title.replace(/^新潟県/, "");
+                const typedMoreDetail =
+                    query.length > withoutPrefecture.length &&
+                    query.replace(/^新潟県/, "").startsWith(withoutPrefecture);
+
+                return {
+                    name: "",
+                    label: title,
+                    address: typedMoreDetail
+                        ? (title.startsWith("新潟県") && !query.startsWith("新潟県") ? "新潟県" : "") + query
+                        : title,
+                    lat: lat,
+                    lng: lng,
+                    source: "住所"
+                };
+            });
+        }
+
+        async function searchNominatim(query) {
+            // 前回の問い合わせから1秒以上あける
+            const wait = lastNominatimAt + NOMINATIM_INTERVAL_MS - Date.now();
+
+            if (wait > 0) {
+                await new Promise(function(resolve) { setTimeout(resolve, wait); });
+            }
+
+            lastNominatimAt = Date.now();
+
+            const params = new URLSearchParams({
+                format: "jsonv2",
+                q: query,
+                countrycodes: "jp",
+                "accept-language": "ja",
+                limit: "8",
+                addressdetails: "1",
+                // 佐渡島周辺を優先して探す（範囲外も結果には含める）
+                viewbox: "138.17,38.35,138.6,37.74",
+                bounded: "0"
+            });
+
+            const response = await fetch(
+                "https://nominatim.openstreetmap.org/search?" + params.toString()
+            );
+
+            if (!response.ok) {
+                throw new Error("OpenStreetMap の検索に失敗しました（" + response.status + "）");
+            }
+
+            const data = await response.json();
+
+            return (data || []).map(function(item) {
+                const address = nominatimAddress(item);
+
+                return {
+                    name: item.name || "",
+                    label: item.name || address,
+                    address: address,
+                    lat: Number(item.lat),
+                    lng: Number(item.lon),
+                    source: "地名・施設"
+                };
+            });
+        }
+
+        async function searchPlaces(query) {
+            // 片方が失敗しても、もう片方の結果は使う
+            const settled = await Promise.allSettled([
+                searchNominatim(query),
+                searchGsi(query)
+            ]);
+
+            const results = [];
+            const errors = [];
+
+            settled.forEach(function(result) {
+                if (result.status === "fulfilled") {
+                    results.push.apply(results, result.value);
+                } else {
+                    errors.push(result.reason);
+                }
+            });
+
+            if (results.length === 0 && errors.length > 0) {
+                throw errors[0];
+            }
+
+            // 佐渡島内の結果があるときは、島の外の結果は出さない
+            // （「佐渡」という文字だけで、他県の「佐渡」という地名が混ざるのを防ぐ）
+            const hasSadoResult = results.some(function(item) {
+                return isInSado(item.lat, item.lng);
+            });
+
+            const relevant = hasSadoResult
+                ? results.filter(function(item) { return isInSado(item.lat, item.lng); })
+                : results;
+
+            // ほぼ同じ場所の重複を除き、佐渡島内の結果を先に並べる
+            const unique = relevant.filter(function(item, index) {
+                return relevant.findIndex(function(other) {
+                    return Math.abs(other.lat - item.lat) < 0.0005 &&
+                        Math.abs(other.lng - item.lng) < 0.0005;
+                }) === index;
+            });
+
+            unique.sort(function(a, b) {
+                return Number(isInSado(b.lat, b.lng)) - Number(isInSado(a.lat, a.lng));
+            });
+
+            return unique.slice(0, 10);
+        }
+
+        function showSearchResult(item) {
+            if (searchResultMarker) {
+                map.removeLayer(searchResultMarker);
+            }
+
+            map.setView([item.lat, item.lng], Math.max(map.getZoom(), 16));
+
+            searchResultMarker = L.circleMarker([item.lat, item.lng], {
+                radius: 9,
+                color: "#B33A2B",
+                weight: 3,
+                fillColor: "#FFFCF6",
+                fillOpacity: 1
+            }).addTo(map);
+
+            const popup = document.createElement("div");
+            popup.className = "search-popup";
+
+            const title = document.createElement("div");
+            title.className = "search-popup-title";
+            title.textContent = item.label;
+            popup.appendChild(title);
+
+            if (item.address && item.address !== item.label) {
+                const address = document.createElement("div");
+                address.className = "small-note";
+                address.textContent = item.address;
+                popup.appendChild(address);
+            }
+
+            // 編集できるマップなら、その場でスポットを追加できるようにする
+            if (canEdit()) {
+                const addButton = document.createElement("button");
+                addButton.type = "button";
+                addButton.className = "btn btn-small btn-primary";
+                addButton.innerHTML = "<i class=\"ti ti-map-pin-plus\"></i>ここにスポットを追加";
+
+                addButton.addEventListener("click", async function() {
+                    map.removeLayer(searchResultMarker);
+                    searchResultMarker = null;
+
+                    if (!editMode) {
+                        setEditMode(true);
+                        await loadPlaces();
+                    }
+
+                    openAddFormAt(item.lat, item.lng, {
+                        name: item.name,
+                        address: item.address
+                    });
+                });
+
+                popup.appendChild(addButton);
+            }
+
+            searchResultMarker.bindPopup(popup);
+
+            // 地図の移動アニメーション中に開くと閉じてしまうため、移動が終わってから開く
+            // （移動がない場合に備えて、少し待っても開いていなければ開く）
+            const marker = searchResultMarker;
+
+            function openResultPopup() {
+                if (marker === searchResultMarker && map.hasLayer(marker) && !marker.isPopupOpen()) {
+                    marker.openPopup();
+                }
+            }
+
+            map.once("moveend", openResultPopup);
+            setTimeout(openResultPopup, 700);
+        }
+
+        const SearchControl = L.Control.extend({
+            options: {
+                position: "topleft"
+            },
+
+            onAdd: function() {
+                const container = L.DomUtil.create("div", "search-control");
+
+                container.innerHTML = `
+                    <form class="search-form" role="search">
+                        <i class="ti ti-search search-icon" aria-hidden="true"></i>
+                        <input
+                            type="search"
+                            class="search-input"
+                            placeholder="地名・施設名・住所で検索"
+                            aria-label="地名・施設名・住所で検索"
+                            enterkeyhint="search"
+                            autocomplete="off"
+                        >
+                        <button type="submit" class="search-button">検索</button>
+                    </form>
+                    <div class="search-results" hidden></div>
+                `;
+
+                // 検索欄の操作が、地図のクリック（スポット追加）やドラッグにならないようにする
+                L.DomEvent.disableClickPropagation(container);
+                L.DomEvent.disableScrollPropagation(container);
+
+                const form = container.querySelector(".search-form");
+                const input = container.querySelector(".search-input");
+                const button = container.querySelector(".search-button");
+                const resultsBox = container.querySelector(".search-results");
+
+                function closeResults() {
+                    resultsBox.hidden = true;
+                    resultsBox.innerHTML = "";
+                }
+
+                function showMessage(text) {
+                    resultsBox.innerHTML = "";
+                    const message = document.createElement("div");
+                    message.className = "search-message";
+                    message.textContent = text;
+                    resultsBox.appendChild(message);
+                    resultsBox.hidden = false;
+                }
+
+                function renderResults(results) {
+                    resultsBox.innerHTML = "";
+
+                    results.forEach(function(item) {
+                        const row = document.createElement("button");
+                        row.type = "button";
+                        row.className = "search-result";
+
+                        const label = document.createElement("span");
+                        label.className = "search-result-label";
+                        label.textContent = item.label;
+
+                        const meta = document.createElement("span");
+                        meta.className = "search-result-meta";
+                        meta.textContent =
+                            item.source +
+                            (item.address && item.address !== item.label ? "・" + item.address : "") +
+                            (isInSado(item.lat, item.lng) ? "" : "（佐渡島の外）");
+
+                        row.appendChild(label);
+                        row.appendChild(meta);
+
+                        row.addEventListener("click", function() {
+                            closeResults();
+                            input.blur();
+                            showSearchResult(item);
+                        });
+
+                        resultsBox.appendChild(row);
+                    });
+
+                    const credit = document.createElement("div");
+                    credit.className = "search-credit";
+                    credit.textContent = "検索：国土地理院・OpenStreetMap";
+                    resultsBox.appendChild(credit);
+
+                    resultsBox.hidden = false;
+                }
+
+                form.addEventListener("submit", async function(event) {
+                    event.preventDefault();
+
+                    const query = input.value.trim();
+
+                    if (query.length < 2) {
+                        showMessage("2文字以上入力してください");
+                        return;
+                    }
+
+                    button.disabled = true;
+                    showMessage("検索しています…");
+
+                    try {
+                        const results = await searchPlaces(query);
+
+                        if (results.length === 0) {
+                            showMessage("見つかりませんでした。住所や近くの地名でも試してみてください");
+                        } else {
+                            renderResults(results);
+                        }
+                    } catch (error) {
+                        console.error("位置検索エラー:", error);
+                        showMessage("検索できませんでした。時間をおいて、もう一度試してください");
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+
+                input.addEventListener("keydown", function(event) {
+                    if (event.key === "Escape") {
+                        closeResults();
+                    }
+                });
+
+                // 検索欄の外をクリックしたら、結果の一覧を閉じる
+                document.addEventListener("click", function(event) {
+                    if (!container.contains(event.target)) {
+                        closeResults();
+                    }
+                });
+
+                return container;
+            }
+        });
+
+        map.addControl(new SearchControl());
+        L.control.zoom({ position: "topleft" }).addTo(map);
 
         // =========================================
         // カテゴリー
@@ -2034,8 +2544,14 @@
                 return;
             }
 
-            newSpotLat = e.latlng.lat;
-            newSpotLng = e.latlng.lng;
+            openAddFormAt(e.latlng.lat, e.latlng.lng);
+        });
+
+        // 指定した場所に仮のピンを置いて、追加フォームを開く
+        // （地図のクリックと、位置検索の「ここにスポットを追加」から使う）
+        function openAddFormAt(lat, lng, prefill) {
+            newSpotLat = lat;
+            newSpotLng = lng;
 
             if (temporaryMarker) {
                 map.removeLayer(temporaryMarker);
@@ -2053,8 +2569,16 @@
             selectedSpotImages.length = 0;
             document.getElementById("spotPhotoPreview").innerHTML = "";
 
+            if (prefill && prefill.name) {
+                document.getElementById("spotName").value = prefill.name;
+            }
+
+            if (prefill && prefill.address) {
+                document.getElementById("spotAddress").value = prefill.address;
+            }
+
             document.getElementById("spotForm").style.display = "block";
-        });
+        }
 
         // =========================================
         // 新規追加キャンセル
