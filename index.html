@@ -391,6 +391,26 @@
             color: var(--card);
         }
 
+        /* 絞り込みボタンの漢字（地図のピンと同じ印） */
+        .chip-mark {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: var(--chip-color, var(--sub));
+            color: var(--card);
+            font-family: "Noto Serif JP", serif;
+            font-size: 11px;
+            font-weight: 700;
+            line-height: 1;
+        }
+
+        .chip.active .chip-mark {
+            box-shadow: 0 0 0 1.5px var(--card);
+        }
+
         /* =========================================
            地図
            ========================================= */
@@ -614,6 +634,21 @@
             color: var(--card);
             font-size: 16px;
             vertical-align: 0;
+        }
+
+        /* ピンの中の漢字1文字 */
+        .pin .pin-mark {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transform: rotate(45deg);
+            color: var(--card);
+            font-family: "Noto Serif JP", serif;
+            font-size: 16px;
+            font-weight: 700;
+            line-height: 1;
         }
 
         .pin.pin-temp {
@@ -1171,11 +1206,11 @@
     <!-- カテゴリー絞り込み -->
     <div id="categoryFilters" role="group" aria-label="表示するカテゴリー">
         <button type="button" class="chip active" data-category="" onclick="showAllLayers()"><i class="ti ti-layout-grid"></i>すべて</button>
-        <button type="button" class="chip" data-category="活動場所" style="--chip-color:#B33A2B" onclick="showCategory('活動場所')"><i class="ti ti-plant-2"></i>活動場所</button>
-        <button type="button" class="chip" data-category="宿泊地" style="--chip-color:#2B2622" onclick="showCategory('宿泊地')"><i class="ti ti-home"></i>宿泊地</button>
-        <button type="button" class="chip" data-category="観光地" style="--chip-color:#A5822F" onclick="showCategory('観光地')"><i class="ti ti-building-castle"></i>観光地</button>
-        <button type="button" class="chip" data-category="飲食店" style="--chip-color:#5B7C4F" onclick="showCategory('飲食店')"><i class="ti ti-tools-kitchen-2"></i>飲食店</button>
-        <button type="button" class="chip" data-category="生活用品店" style="--chip-color:#3E5C76" onclick="showCategory('生活用品店')"><i class="ti ti-shopping-bag"></i>生活用品店</button>
+        <button type="button" class="chip" data-category="活動場所" style="--chip-color:#B33A2B" onclick="showCategory('活動場所')"><span class="chip-mark" aria-hidden="true">活</span>活動場所</button>
+        <button type="button" class="chip" data-category="宿泊地" style="--chip-color:#2B2622" onclick="showCategory('宿泊地')"><span class="chip-mark" aria-hidden="true">宿</span>宿泊地</button>
+        <button type="button" class="chip" data-category="観光地" style="--chip-color:#A5822F" onclick="showCategory('観光地')"><span class="chip-mark" aria-hidden="true">観</span>観光地</button>
+        <button type="button" class="chip" data-category="飲食店" style="--chip-color:#5B7C4F" onclick="showCategory('飲食店')"><span class="chip-mark" aria-hidden="true">食</span>飲食店</button>
+        <button type="button" class="chip" data-category="生活用品店" style="--chip-color:#3E5C76" onclick="showCategory('生活用品店')"><span class="chip-mark" aria-hidden="true">買</span>生活用品店</button>
     </div>
 
     <div id="map"></div>
@@ -1808,13 +1843,14 @@
             "生活用品店": L.layerGroup().addTo(map)
         };
 
-        // カテゴリーごとの色とアイコン（朱・墨・金・苔・藍）
+        // カテゴリーごとの色と印（朱・墨・金・苔・藍）
+        // mark：地図のピンに表示する漢字1文字／icon：ポップアップのタグなどに使うアイコン
         const categoryStyles = {
-            "活動場所": { color: "#B33A2B", soft: "#F3E3DC", text: "#8E2E20", icon: "ti-plant-2" },
-            "宿泊地": { color: "#2B2622", soft: "#E8E2D7", text: "#2B2622", icon: "ti-home" },
-            "観光地": { color: "#A5822F", soft: "#F2EAD3", text: "#6E5517", icon: "ti-building-castle" },
-            "飲食店": { color: "#5B7C4F", soft: "#E5ECDD", text: "#3B5432", icon: "ti-tools-kitchen-2" },
-            "生活用品店": { color: "#3E5C76", soft: "#E1E8EE", text: "#2C4256", icon: "ti-shopping-bag" }
+            "活動場所": { color: "#B33A2B", soft: "#F3E3DC", text: "#8E2E20", mark: "活", icon: "ti-flag" },
+            "宿泊地": { color: "#2B2622", soft: "#E8E2D7", text: "#2B2622", mark: "宿", icon: "ti-bed" },
+            "観光地": { color: "#A5822F", soft: "#F2EAD3", text: "#6E5517", mark: "観", icon: "ti-camera" },
+            "飲食店": { color: "#5B7C4F", soft: "#E5ECDD", text: "#3B5432", mark: "食", icon: "ti-tools-kitchen-2" },
+            "生活用品店": { color: "#3E5C76", soft: "#E1E8EE", text: "#2C4256", mark: "買", icon: "ti-shopping-cart" }
         };
 
         const defaultCategoryStyle = { color: "#6F665B", soft: "#ECE6DA", text: "#6F665B", icon: "ti-map-pin" };
@@ -1828,7 +1864,10 @@
             return L.divIcon({
                 html:
                     "<div class=\"pin " + (extraClass || "") + "\" style=\"--pin-color:" + style.color + "\">" +
-                    "<i class=\"ti " + style.icon + "\"></i></div>",
+                    (style.mark
+                        ? "<span class=\"pin-mark\">" + style.mark + "</span>"
+                        : "<i class=\"ti " + style.icon + "\"></i>") +
+                    "</div>",
                 className: "pin-marker",
                 // 32px の正方形を45度回しているので、先端は中心から約23px下
                 iconSize: [32, 32],
