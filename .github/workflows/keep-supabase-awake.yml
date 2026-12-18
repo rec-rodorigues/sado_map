@@ -1,25 +1,39 @@
 # Supabase の無料プランは、7日間アクセスがないとプロジェクトが一時停止される。
-# それを防ぐため、3日ごとにマップ一覧を1回読みに行く。
+# それを防ぐため、毎日マップ・スポット・写真の保管場所を読みに行く。
 # キーはサイト（index.html）に書いてあるのと同じ公開用キーで、秘密の情報ではない。
 name: Supabase を停止させないための定期アクセス
 
 on:
   schedule:
-    - cron: "0 0 */3 * *"   # 3日ごと 9:00（日本時間）
+    - cron: "17 0 * * *"    # 毎日 9:17ごろ（日本時間）。GitHub の混雑で遅れることがある
   workflow_dispatch:          # Actions 画面から手動でも実行できる
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: マップ一覧を1件読む
+      - name: データベースと写真の保管場所を読む
         env:
           SUPABASE_URL: https://duckvgbpidcducxjiweh.supabase.co
           SUPABASE_KEY: sb_publishable_p7houiZXM67fgzBY0qnJmQ_B6xxI7e9
         run: |
-          status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
-            "$SUPABASE_URL/rest/v1/maps?select=id&limit=1" \
-            -H "apikey: $SUPABASE_KEY")
-          echo "応答: $status"
-          # 200 以外なら失敗にして、GitHub から通知メールが届くようにする
-          test "$status" = "200"
+          failed=0
+
+          check() {
+            label="$1"; shift
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+              -H "apikey: $SUPABASE_KEY" "$@")
+            echo "$label: $status"
+            if [ "$status" != "200" ]; then failed=1; fi
+          }
+
+          check "マップ一覧" "$SUPABASE_URL/rest/v1/maps?select=id,name"
+          check "スポット一覧" "$SUPABASE_URL/rest/v1/spots?select=id,name&limit=50"
+          check "写真の一覧" "$SUPABASE_URL/rest/v1/spot_images?select=id&limit=50"
+          check "写真の保管場所" -X POST \
+            -H "Content-Type: application/json" \
+            -d '{"prefix":"","limit":20}' \
+            "$SUPABASE_URL/storage/v1/object/list/spot-images"
+
+          # どれか1つでも 200 以外なら失敗にして、GitHub から通知メールが届くようにする
+          exit $failed
